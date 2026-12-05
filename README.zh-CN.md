@@ -31,6 +31,9 @@ tmux-revive install -socket ~/.tmux.sock
 # 重启前：检查是否还有 agent 会话在进行
 tmux-revive status
 
+# 或一键保存、关闭所有 agent 并退出 tmux
+tmux-revive shutdown
+
 # 重启后：打开终端执行恢复
 tmux-revive restore -dry-run   # 预览将执行的 tmux 命令
 tmux-revive restore
@@ -44,6 +47,7 @@ tmux-revive restore
 | `restore` | `-socket`、`-file`、`-dry-run` | 按快照重建会话；`-dry-run` 只打印 tmux 命令不执行 |
 | `show` | `-file` | 打印快照内容及每个 pane 将执行的命令 |
 | `status` | `-socket`, `-file` | 列出 agent pane 及其是否仍在进行；有进行中会话时退出码为 `1` |
+| `shutdown` | `-socket`、`-file`、`-force`、`-yes`、`-timeout` | 重启前一键安全关闭：有进行中的 agent 时拒绝（退出码 `1`，`-force` 跳过）；保存快照；未加 `-yes` 时确认；向每个 pane 的前台进程发送 `SIGTERM` 并最多等待 `-timeout`（默认 `10s`），然后关闭 tmux server |
 | `install` | `-socket`、`-interval` | 安装 launchd 任务，每 `-interval` 秒执行一次 `save` |
 | `uninstall` | | 卸载 launchd 任务 |
 

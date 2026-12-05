@@ -187,6 +187,13 @@ func TestRestoreIntegration(t *testing.T) {
 	if !strings.Contains(log.String(), "already exists") {
 		t.Fatalf("expected skip, log: %s", log.String())
 	}
+
+	if err := c.KillServer(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Running() {
+		t.Fatal("server still running after KillServer")
+	}
 }
 
 func TestBuildPrefersAgentCwd(t *testing.T) {

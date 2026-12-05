@@ -1,15 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/xml"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -27,6 +31,7 @@ commands:
   restore    [-socket S] [-file F] [-dry-run]
   show       [-file F]
   status     [-socket S] [-file F]
+  shutdown   [-socket S] [-file F] [-force] [-yes] [-timeout 10s]
   install    [-socket S] [-interval 60]
   uninstall
 `
@@ -41,6 +46,7 @@ func main() {
 		"restore":   restore,
 		"show":      show,
 		"status":    status,
+		"shutdown":  shutdown,
 		"install":   install,
 		"uninstall": uninstall,
 	}
@@ -85,6 +91,38 @@ func fileFlag(fs *flag.FlagSet) *string {
 	return fs.String("file", snapshot.DefaultPath(), "snapshot file")
 }
 
+type tmuxState struct {
+	socket   string
+	panes    []tmux.PaneInfo
+	detector agent.Detector
+}
+
+func loadState(client tmux.Client) (*tmuxState, error) {
+	panes, err := client.Panes()
+	if err != nil {
+		return nil, err
+	}
+	registry, err := agent.LoadRegistry(agent.ConfigDirs())
+	if err != nil {
+		return nil, err
+	}
+	procs, err := agent.ProcessTable()
+	if err != nil {
+		return nil, err
+	}
+	return &tmuxState{socket: client.Socket, panes: panes, detector: agent.Detector{Procs: procs, Registry: registry}}, nil
+}
+
+func (st *tmuxState) snapshot() *snapshot.Snapshot {
+	return &snapshot.Snapshot{
+		SavedAt: time.Now(),
+		Socket:  st.socket,
+		Sessions: tmux.Build(st.panes, func(p tmux.PaneInfo) (*snapshot.Agent, string) {
+			return st.detector.Detect(p.PanePID, p.PaneID)
+		}),
+	}
+}
+
 func save(args []string) error {
 	fs := newFlags("save")
 	socket, file := socketFlag(fs), fileFlag(fs)
@@ -96,31 +134,15 @@ func save(args []string) error {
 		fmt.Fprintln(os.Stderr, "tmux not running, snapshot kept")
 		return nil
 	}
-	panes, err := client.Panes()
+	st, err := loadState(client)
 	if err != nil {
 		return err
 	}
-	if len(panes) == 0 {
+	if len(st.panes) == 0 {
 		fmt.Fprintln(os.Stderr, "no panes, snapshot kept")
 		return nil
 	}
-	registry, err := agent.LoadRegistry(agent.ConfigDirs())
-	if err != nil {
-		return err
-	}
-	procs, err := agent.ProcessTable()
-	if err != nil {
-		return err
-	}
-	detector := agent.Detector{Procs: procs, Registry: registry}
-	snap := snapshot.Snapshot{
-		SavedAt: time.Now(),
-		Socket:  *socket,
-		Sessions: tmux.Build(panes, func(p tmux.PaneInfo) (*snapshot.Agent, string) {
-			return detector.Detect(p.PanePID, p.PaneID)
-		}),
-	}
-	return snap.Save(*file)
+	return st.snapshot().Save(*file)
 }
 
 func paneCommand(p snapshot.Pane) string {
@@ -172,41 +194,17 @@ func show(args []string) error {
 	return nil
 }
 
-func status(args []string) error {
-	fs := newFlags("status")
-	socket := socketFlag(fs)
-	file := fileFlag(fs)
-	fs.Parse(args)
-	*socket = socketOrSnapshot(*socket, *file)
-
-	client := tmux.Client{Socket: *socket}
-	if !client.Running() {
-		fmt.Println("tmux not running")
-		return nil
-	}
-	panes, err := client.Panes()
-	if err != nil {
-		return err
-	}
-	registry, err := agent.LoadRegistry(agent.ConfigDirs())
-	if err != nil {
-		return err
-	}
-	procs, err := agent.ProcessTable()
-	if err != nil {
-		return err
-	}
-	detector := agent.Detector{Procs: procs, Registry: registry}
+func (st *tmuxState) reportAgents(w io.Writer) (busy, unknown int) {
 	home, _ := os.UserHomeDir()
-	table := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, "SESSION\tPANE\tTOOL\tSESSION_ID\tSTATE\tBASIS\tCWD")
-	busy, unknown, total := 0, 0, 0
-	for _, p := range panes {
-		a, _ := detector.Detect(p.PanePID, p.PaneID)
+	total := 0
+	for _, p := range st.panes {
+		a, _ := st.detector.Detect(p.PanePID, p.PaneID)
 		if a == nil {
 			continue
 		}
-		activity := detector.Activity(p.PanePID, p.PaneID, a)
+		activity := st.detector.Activity(p.PanePID, p.PaneID, a)
 		total++
 		switch activity.State {
 		case agent.Busy:
@@ -222,11 +220,31 @@ func status(args []string) error {
 			p.Session, p.Session, p.WindowIndex, p.PaneIndex, a.Binary, a.SessionID, activity.State, activity.Basis, cwd)
 	}
 	if total == 0 {
-		fmt.Println("no tclaude/claude/codex sessions in tmux")
+		fmt.Fprintln(w, "no tclaude/claude/codex sessions in tmux")
 	} else {
 		table.Flush()
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
+	return busy, unknown
+}
+
+func status(args []string) error {
+	fs := newFlags("status")
+	socket := socketFlag(fs)
+	file := fileFlag(fs)
+	fs.Parse(args)
+	*socket = socketOrSnapshot(*socket, *file)
+
+	client := tmux.Client{Socket: *socket}
+	if !client.Running() {
+		fmt.Println("tmux not running")
+		return nil
+	}
+	st, err := loadState(client)
+	if err != nil {
+		return err
+	}
+	busy, unknown := st.reportAgents(os.Stdout)
 	if busy > 0 {
 		fmt.Printf("%d session(s) still running, finish them before restarting\n", busy)
 		os.Exit(1)
@@ -241,6 +259,107 @@ func status(args []string) error {
 		fmt.Println(" (no snapshot found, run tmux-revive save first)")
 	}
 	return nil
+}
+
+func shutdown(args []string) error {
+	fs := newFlags("shutdown")
+	socket, file := socketFlag(fs), fileFlag(fs)
+	force := fs.Bool("force", false, "shut down even if sessions are still running")
+	yes := fs.Bool("yes", false, "skip confirmation")
+	timeout := fs.Duration("timeout", 10*time.Second, "how long to wait for foreground processes to exit")
+	fs.Parse(args)
+	*socket = socketOrSnapshot(*socket, *file)
+
+	client := tmux.Client{Socket: *socket}
+	if !client.Running() {
+		fmt.Println("tmux not running")
+		return nil
+	}
+	st, err := loadState(client)
+	if err != nil {
+		return err
+	}
+	if busy, _ := st.reportAgents(os.Stdout); busy > 0 && !*force {
+		fmt.Printf("%d session(s) still running, finish them first or use -force\n", busy)
+		os.Exit(1)
+	}
+
+	snap := st.snapshot()
+	if err := snap.Save(*file); err != nil {
+		return fmt.Errorf("save snapshot: %w", err)
+	}
+	fmt.Printf("saved %d session(s) to %s\n", len(snap.Sessions), *file)
+
+	if !*yes {
+		fmt.Println("sessions to close:")
+		for _, s := range snap.Sessions {
+			fmt.Println("  " + s.Name)
+		}
+		fmt.Print("shut down tmux? [y/N] ")
+		if !confirmed(os.Stdin) {
+			fmt.Println("cancelled")
+			return nil
+		}
+	}
+
+	panes, err := client.Panes()
+	if err != nil {
+		return err
+	}
+	procs, err := agent.ProcessTable()
+	if err != nil {
+		return err
+	}
+	pids := foregroundPIDs(panes, procs)
+	for _, pid := range pids {
+		syscall.Kill(pid, syscall.SIGTERM)
+	}
+	for _, pid := range waitExit(pids, *timeout) {
+		fmt.Printf("warning: process %d (%s) still running after %s\n", pid, strings.Join(procs[pid].Args, " "), *timeout)
+	}
+	if err := client.KillServer(); err != nil {
+		return err
+	}
+	fmt.Println("tmux shut down, run `tmux-revive restore` to bring sessions back")
+	return nil
+}
+
+func confirmed(r io.Reader) bool {
+	line, _ := bufio.NewReader(r).ReadString('\n')
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes"
+}
+
+func foregroundPIDs(panes []tmux.PaneInfo, procs map[int]agent.Proc) []int {
+	shells := map[int]bool{}
+	for _, p := range panes {
+		shells[p.PanePID] = true
+	}
+	var pids []int
+	for _, p := range procs {
+		if shells[p.PPID] {
+			pids = append(pids, p.PID)
+		}
+	}
+	sort.Ints(pids)
+	return pids
+}
+
+func waitExit(pids []int, timeout time.Duration) []int {
+	deadline := time.Now().Add(timeout)
+	for {
+		var alive []int
+		for _, pid := range pids {
+			if syscall.Kill(pid, 0) == nil {
+				alive = append(alive, pid)
+			}
+		}
+		if len(alive) == 0 || time.Now().After(deadline) {
+			return alive
+		}
+		pids = alive
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func plistPath() string {

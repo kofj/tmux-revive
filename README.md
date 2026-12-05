@@ -31,6 +31,9 @@ tmux-revive install -socket ~/.tmux.sock
 # Before rebooting: check whether any agent is still working
 tmux-revive status
 
+# Or save, stop all agents and kill tmux in one step
+tmux-revive shutdown
+
 # After rebooting: open a terminal and restore
 tmux-revive restore -dry-run   # preview the tmux commands
 tmux-revive restore
@@ -44,6 +47,7 @@ tmux-revive restore
 | `restore` | `-socket`, `-file`, `-dry-run` | Recreate sessions from the snapshot; `-dry-run` prints tmux commands instead of running them |
 | `show` | `-file` | Print the snapshot and the command each pane will run |
 | `status` | `-socket`, `-file` | Show agent panes and whether they are still busy; exits `1` if any session is in progress |
+| `shutdown` | `-socket`, `-file`, `-force`, `-yes`, `-timeout` | Safe one-step shutdown before a reboot: refuses (exit `1`) if any agent is busy unless `-force`, saves a snapshot, asks for confirmation unless `-yes`, sends `SIGTERM` to each pane's foreground process and waits up to `-timeout` (default `10s`), then kills the tmux server |
 | `install` | `-socket`, `-interval` | Install a launchd agent that runs `save` every `-interval` seconds |
 | `uninstall` | | Remove the launchd agent |
 

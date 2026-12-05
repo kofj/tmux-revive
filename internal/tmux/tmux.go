@@ -257,3 +257,8 @@ func formatCommand(args []string) string {
 	}
 	return strings.Join(parts, " ")
 }
+
+func (c Client) KillServer() error {
+	_, err := c.exec("kill-server")
+	return err
+}
