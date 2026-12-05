@@ -30,6 +30,7 @@ type Proc struct {
 type Detector struct {
 	Procs    map[int]Proc
 	Registry []Entry
+	Inspect  func(pid int) (ProcInfo, bool)
 }
 
 func ConfigDirs() []string {
@@ -111,16 +112,22 @@ func (d Detector) Detect(panePID int, paneID string) (*snapshot.Agent, string) {
 	if !ok {
 		return nil, ""
 	}
+	binary, userArgs := splitCommand(foreground.Args)
+	if binary == "codex" {
+		if a, ok := d.detectCodex(foreground, userArgs); ok {
+			return a, ""
+		}
+	}
 	entry, ok := d.match(panePID, paneID)
 	if !ok {
 		return nil, quoteCommand(foreground.Args)
 	}
-	binary, userArgs := splitCommand(foreground.Args)
 	return &snapshot.Agent{
 		Binary:    binary,
 		Args:      stripSessionArgs(userArgs),
 		SessionID: entry.SessionID,
 		ConfigDir: entry.ConfigDir,
+		Cwd:       entry.Cwd,
 	}, ""
 }
 
@@ -203,18 +210,24 @@ func stripSessionArgs(args []string) []string {
 }
 
 func ResumeCommand(a *snapshot.Agent) string {
-	words := append([]string{a.Binary, "--resume", a.SessionID}, a.Args...)
-	cmd := quoteCommand(words)
+	words, env := []string{a.Binary, "--resume", a.SessionID}, "CLAUDE_CONFIG_DIR"
+	if a.Binary == "codex" {
+		words, env = []string{a.Binary, "resume", a.SessionID}, "CODEX_HOME"
+	}
+	cmd := quoteCommand(append(words, a.Args...))
 	if a.ConfigDir != "" && filepath.Clean(a.ConfigDir) != defaultConfigDir(a.Binary) {
-		cmd = "CLAUDE_CONFIG_DIR=" + quoteWord(a.ConfigDir) + " " + cmd
+		cmd = env + "=" + quoteWord(a.ConfigDir) + " " + cmd
 	}
 	return cmd
 }
 
 func defaultConfigDir(binary string) string {
 	home, _ := os.UserHomeDir()
-	if binary == "tclaude" {
+	switch binary {
+	case "tclaude":
 		return filepath.Join(home, ".tclaude")
+	case "codex":
+		return filepath.Join(home, ".codex")
 	}
 	return filepath.Join(home, ".claude")
 }

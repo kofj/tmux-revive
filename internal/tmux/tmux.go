@@ -133,6 +133,9 @@ func Build(panes []PaneInfo, detect func(PaneInfo) (*snapshot.Agent, string)) []
 		pane := snapshot.Pane{Index: p.PaneIndex, Cwd: p.Cwd, Active: p.PaneActive}
 		if detect != nil {
 			pane.Agent, pane.Command = detect(p)
+			if pane.Agent != nil && pane.Agent.Cwd != "" {
+				pane.Cwd = pane.Agent.Cwd
+			}
 		}
 		s.Windows[wi].Panes = append(s.Windows[wi].Panes, pane)
 	}

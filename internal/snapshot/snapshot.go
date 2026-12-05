@@ -39,6 +39,7 @@ type Agent struct {
 	Args      []string `json:"args,omitempty"`
 	SessionID string   `json:"session_id"`
 	ConfigDir string   `json:"config_dir"`
+	Cwd       string   `json:"cwd,omitempty"`
 }
 
 func DefaultPath() string {

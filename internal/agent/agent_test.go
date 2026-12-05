@@ -63,18 +63,18 @@ func TestDetect(t *testing.T) {
 		402: {PID: 402, PPID: 401, Args: []string{"claude", "sub"}},
 	}
 	registry := []Entry{
-		{PID: 103, SessionID: "s103", Tmux: "d1:@6.%6", ConfigDir: "/home/.tclaude"},
+		{PID: 103, SessionID: "s103", Cwd: "/proj", Tmux: "d1:@6.%6", ConfigDir: "/home/.tclaude"},
 		{PID: 401, SessionID: "s401", Tmux: "", ConfigDir: "/home/.claude"},
 		{PID: 402, SessionID: "s402", Tmux: "x:@1.%9", ConfigDir: "/home/.claude"},
 	}
-	d := Detector{Procs: procs, Registry: registry}
+	d := Detector{Procs: procs, Registry: registry, Inspect: func(int) (ProcInfo, bool) { return ProcInfo{}, false }}
 	cases := []struct {
 		panePID int
 		paneID  string
 		agent   *snapshot.Agent
 		command string
 	}{
-		{100, "%6", &snapshot.Agent{Binary: "tclaude", Args: []string{"--model", "opus"}, SessionID: "s103", ConfigDir: "/home/.tclaude"}, ""},
+		{100, "%6", &snapshot.Agent{Binary: "tclaude", Args: []string{"--model", "opus"}, SessionID: "s103", ConfigDir: "/home/.tclaude", Cwd: "/proj"}, ""},
 		{200, "%7", nil, `codex --yolo 'it'\''s'`},
 		{300, "%8", nil, ""},
 		{400, "%9", &snapshot.Agent{Binary: "claude", SessionID: "s402", ConfigDir: "/home/.claude"}, ""},

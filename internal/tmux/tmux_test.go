@@ -188,3 +188,13 @@ func TestRestoreIntegration(t *testing.T) {
 		t.Fatalf("expected skip, log: %s", log.String())
 	}
 }
+
+func TestBuildPrefersAgentCwd(t *testing.T) {
+	panes := []PaneInfo{{Session: "a", PaneID: "%1", Cwd: "/shell"}}
+	sessions := Build(panes, func(PaneInfo) (*snapshot.Agent, string) {
+		return &snapshot.Agent{Binary: "tclaude", SessionID: "x", Cwd: "/project"}, ""
+	})
+	if got := sessions[0].Windows[0].Panes[0].Cwd; got != "/project" {
+		t.Fatalf("cwd = %q, want /project", got)
+	}
+}
