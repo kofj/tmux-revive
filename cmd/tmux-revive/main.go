@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/kofj/tmux-revive/internal/agent"
@@ -24,6 +26,7 @@ commands:
   save       [-socket S] [-file F]
   restore    [-socket S] [-file F] [-dry-run]
   show       [-file F]
+  status     [-socket S] [-file F]
   install    [-socket S] [-interval 60]
   uninstall
 `
@@ -37,6 +40,7 @@ func main() {
 		"save":      save,
 		"restore":   restore,
 		"show":      show,
+		"status":    status,
 		"install":   install,
 		"uninstall": uninstall,
 	}
@@ -145,6 +149,76 @@ func show(args []string) error {
 				fmt.Println()
 			}
 		}
+	}
+	return nil
+}
+
+func status(args []string) error {
+	fs := newFlags("status")
+	socket := socketFlag(fs)
+	file := fileFlag(fs)
+	fs.Parse(args)
+
+	client := tmux.Client{Socket: *socket}
+	if !client.Running() {
+		fmt.Println("tmux not running")
+		return nil
+	}
+	panes, err := client.Panes()
+	if err != nil {
+		return err
+	}
+	registry, err := agent.LoadRegistry(agent.ConfigDirs())
+	if err != nil {
+		return err
+	}
+	procs, err := agent.ProcessTable()
+	if err != nil {
+		return err
+	}
+	detector := agent.Detector{Procs: procs, Registry: registry}
+	home, _ := os.UserHomeDir()
+	table := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "SESSION\tPANE\tTOOL\tSESSION_ID\tSTATE\tBASIS\tCWD")
+	busy, unknown, total := 0, 0, 0
+	for _, p := range panes {
+		a, _ := detector.Detect(p.PanePID, p.PaneID)
+		if a == nil {
+			continue
+		}
+		activity := detector.Activity(p.PanePID, p.PaneID, a)
+		total++
+		switch activity.State {
+		case agent.Busy:
+			busy++
+		case agent.Unknown:
+			unknown++
+		}
+		cwd := p.Cwd
+		if home != "" && (cwd == home || strings.HasPrefix(cwd, home+"/")) {
+			cwd = "~" + cwd[len(home):]
+		}
+		fmt.Fprintf(table, "%s\t%s:%d.%d\t%s\t%.8s\t%s\t%s\t%s\n",
+			p.Session, p.Session, p.WindowIndex, p.PaneIndex, a.Binary, a.SessionID, activity.State, activity.Basis, cwd)
+	}
+	if total == 0 {
+		fmt.Println("no tclaude/claude/codex sessions in tmux")
+	} else {
+		table.Flush()
+		fmt.Println()
+	}
+	if busy > 0 {
+		fmt.Printf("%d session(s) still running, finish them before restarting\n", busy)
+		os.Exit(1)
+	}
+	if unknown > 0 {
+		fmt.Printf("%d session(s) in unknown state, check them manually\n", unknown)
+	}
+	fmt.Print("no running sessions, safe to restart")
+	if snap, err := snapshot.Load(*file); err == nil {
+		fmt.Printf(" (last snapshot %s)\n", snap.SavedAt.Local().Format(time.DateTime))
+	} else {
+		fmt.Println(" (no snapshot found, run tmux-revive save first)")
 	}
 	return nil
 }
