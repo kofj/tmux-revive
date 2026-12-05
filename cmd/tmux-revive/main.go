@@ -60,7 +60,25 @@ func newFlags(name string) *flag.FlagSet {
 }
 
 func socketFlag(fs *flag.FlagSet) *string {
-	return fs.String("socket", os.Getenv("TMUX_REVIVE_SOCKET"), "tmux socket path")
+	return fs.String("socket", defaultSocket(), "tmux socket path (default: $TMUX_REVIVE_SOCKET, current $TMUX, then snapshot)")
+}
+
+func defaultSocket() string {
+	if socket := os.Getenv("TMUX_REVIVE_SOCKET"); socket != "" {
+		return socket
+	}
+	socket, _, _ := strings.Cut(os.Getenv("TMUX"), ",")
+	return socket
+}
+
+func socketOrSnapshot(socket, file string) string {
+	if socket != "" {
+		return socket
+	}
+	if snap, err := snapshot.Load(file); err == nil {
+		return snap.Socket
+	}
+	return ""
 }
 
 func fileFlag(fs *flag.FlagSet) *string {
@@ -71,6 +89,7 @@ func save(args []string) error {
 	fs := newFlags("save")
 	socket, file := socketFlag(fs), fileFlag(fs)
 	fs.Parse(args)
+	*socket = socketOrSnapshot(*socket, *file)
 
 	client := tmux.Client{Socket: *socket}
 	if !client.Running() {
@@ -158,6 +177,7 @@ func status(args []string) error {
 	socket := socketFlag(fs)
 	file := fileFlag(fs)
 	fs.Parse(args)
+	*socket = socketOrSnapshot(*socket, *file)
 
 	client := tmux.Client{Socket: *socket}
 	if !client.Running() {

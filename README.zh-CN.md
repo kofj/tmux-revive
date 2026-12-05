@@ -49,7 +49,7 @@ tmux-revive restore
 
 参数默认值：
 
-- `-socket`：取 `$TMUX_REVIVE_SOCKET`；为空表示默认 tmux server
+- `-socket`：依次取参数、`$TMUX_REVIVE_SOCKET`、当前 `$TMUX` 所在 socket、快照中记录的 socket，都没有则用默认 tmux server。因此 `install -socket ...` 之后，`save` / `status` / `restore` 无需再指定 `-socket`。
 - `-file`：`~/.local/state/tmux-revive/snapshot.json`（设置了 `$XDG_STATE_HOME` 时为 `$XDG_STATE_HOME/tmux-revive/snapshot.json`）
 - `-interval`：`60`
 - `-dry-run`：`false`

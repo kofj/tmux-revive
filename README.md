@@ -49,7 +49,7 @@ tmux-revive restore
 
 Flag defaults:
 
-- `-socket`: `$TMUX_REVIVE_SOCKET`; empty means the default tmux server
+- `-socket`: resolved in order: the flag, `$TMUX_REVIVE_SOCKET`, the socket of the current `$TMUX`, the socket recorded in the snapshot, then the default tmux server. So after `install -socket ...`, `save` / `status` / `restore` need no `-socket`.
 - `-file`: `~/.local/state/tmux-revive/snapshot.json` (`$XDG_STATE_HOME/tmux-revive/snapshot.json` if set)
 - `-interval`: `60`
 - `-dry-run`: `false`
