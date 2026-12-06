@@ -16,7 +16,7 @@ No hooks need to be installed in any agent. Agent panes are restored in the conv
 
 ## Install
 
-Requirements: macOS, tmux, Go 1.25+.
+Requirements for building: Go 1.25+. On macOS, install tmux. On Linux, install tmux and procps (for `ps`). Linux background installation also needs a running systemd user manager.
 
 ```sh
 go install github.com/kofj/tmux-revive/cmd/tmux-revive@latest
@@ -25,38 +25,44 @@ go install github.com/kofj/tmux-revive/cmd/tmux-revive@latest
 ## Quick start
 
 ```sh
-# Save periodically via launchd (omit -socket for the default tmux server)
-tmux-revive install -socket ~/.tmux.sock
+# Set up background snapshots. Omit -s for the default tmux server.
+tmux-revive install -s ~/.tmux.sock -i 60
 
-# Before rebooting: check whether any agent is still working
+# Check whether any agent is still busy before rebooting.
 tmux-revive status
 
-# Or save, stop all agents and kill tmux in one step
+# Or save, stop all agents and kill tmux in one step.
 tmux-revive shutdown
 
-# After rebooting: open a terminal and restore
-tmux-revive restore -dry-run   # preview the tmux commands
+# After rebooting, preview the tmux commands and then restore.
+tmux-revive r -n
 tmux-revive restore
 ```
 
 ## Commands
 
-| Command | Flags | Description |
-| --- | --- | --- |
-| `save` | `-socket`, `-file` | Snapshot all tmux sessions to the file |
-| `restore` | `-socket`, `-file`, `-dry-run` | Recreate sessions from the snapshot; `-dry-run` prints tmux commands instead of running them |
-| `show` | `-file` | Print the snapshot and the command each pane will run |
-| `status` | `-socket`, `-file` | Show agent panes and whether they are still busy; exits `1` if any session is in progress |
-| `shutdown` | `-socket`, `-file`, `-force`, `-yes`, `-timeout` | Safe one-step shutdown before a reboot: refuses (exit `1`) if any agent is busy unless `-force`, saves a snapshot, asks for confirmation unless `-yes`, sends `SIGTERM` to each pane's foreground process and waits up to `-timeout` (default `10s`), then kills the tmux server |
-| `install` | `-socket`, `-interval` | Install a launchd agent that runs `save` every `-interval` seconds |
-| `uninstall` | | Remove the launchd agent |
+| Command | Alias | Options | Description |
+| --- | --- | --- | --- |
+| `save` | `s` | `-s`, `-f`, `-q` | Save a snapshot. `-q` suppresses messages when there is no server or no pane. |
+| `restore` | `r` | `-s`, `-f`, `-n` | Restore sessions. `-n` previews the tmux commands. |
+| `show` | `sh` | `-f` | Show the snapshot and the command each pane will run. |
+| `status` | `st` | `-s`, `-f` | Show the state of agent panes. Exits with code `1` if any agent is busy. |
+| `shutdown` | `sd` | `-s`, `-f`, `-F`, `-y`, `-t` | Save and shut down tmux. Refuses while any agent is busy unless forced. Prompts before sending `SIGTERM` to foreground processes, waits up to the timeout, then kills the server. |
+| `watch` | `w` | `-s`, `-f`, `-i` | Save immediately and then periodically in the foreground until stopped. |
+| `install` | `i` | `-s`, `-f`, `-i` | Install or update background saves for the current user. |
+| `uninstall` | `u` | | Remove the current user's background job. |
+| `completion` | | `bash`, `zsh`, `fish`, `powershell` | Generate a shell completion script. |
 
-Flag defaults:
+- `-s, --socket` uses the flag, `$TMUX_REVIVE_SOCKET`, the socket of the current `$TMUX`, the socket in the snapshot, then the default tmux server, in that order.
+- `-f, --file` defaults to `$XDG_STATE_HOME/tmux-revive/snapshot.json` if set, or `~/.local/state/tmux-revive/snapshot.json`. Pass the same `-f` to `restore` if you installed the job with a custom file.
+- `-i, --interval` is in seconds and defaults to `60`.
+- The remaining long options are `-q, --quiet`, `-n, --dry-run`, `-F, --force`, `-y, --yes` and `-t, --timeout` (default `10s`). The previous single-dash options such as `-socket` and `-dry-run` still work.
 
-- `-socket`: resolved in order: the flag, `$TMUX_REVIVE_SOCKET`, the socket of the current `$TMUX`, the socket recorded in the snapshot, then the default tmux server. So after `install -socket ...`, `save` / `status` / `restore` need no `-socket`.
-- `-file`: `~/.local/state/tmux-revive/snapshot.json` (`$XDG_STATE_HOME/tmux-revive/snapshot.json` if set)
-- `-interval`: `60`
-- `-dry-run`: `false`
+Use `tmux-revive COMMAND --help` for command-specific options. To enable Bash completion in the current shell, run the following. Add the same line to `~/.bashrc` to load it in future interactive shells.
+
+```bash
+source <(tmux-revive completion bash)
+```
 
 ### `status`
 
@@ -71,14 +77,35 @@ work     work:1.1  codex    0199a7b2    idle   task_complete  ~/src/api
 ```
 
 - `STATE` is `busy`, `idle` or `unknown`; `BASIS` shows why. Claude Code panes use the `status` field of the session registry (`busy`, `shell`, `waiting` count as busy). Codex panes use the last `task_started` / `task_complete` / `turn_aborted` event in the rollout file, falling back to whether it was written in the last 30 seconds.
-- Exit code `1` if any session is busy, otherwise `0` (`unknown` only prints a warning). When nothing is busy it also prints the time of the latest snapshot from `-file`.
+- Exit code `1` if any session is busy, otherwise `0` (`unknown` only prints a warning). When nothing is busy it also prints the time of the latest snapshot from `--file`.
+
+## Background saves
+
+### macOS
+
+`install` writes `~/Library/LaunchAgents/com.kofj.tmux-revive.plist`. Launchd starts and supervises one `watch` process for the logged-in user. The process runs saves on its own timer, avoiding a launchd start and stop cycle for each snapshot. It skips idle messages and writes save errors to `save.log` beside the snapshot. After upgrading from an older version, run `tmux-revive install` again with your desired options to replace the periodic LaunchAgent.
+
+```sh
+launchctl print "gui/$(id -u)/com.kofj.tmux-revive"
+```
+
+### Linux
+
+`install` enables `tmux-revive.timer` in the current user's systemd manager. The timer runs the one-shot `tmux-revive.service`. The unit files are written to `$XDG_CONFIG_HOME/systemd/user/` or `~/.config/systemd/user/`. Save errors go to the journal. With systemd 236 or later, the service filters routine lifecycle messages.
+
+```sh
+systemctl --user status tmux-revive.timer
+journalctl --user -u tmux-revive.service
+```
+
+Run `loginctl enable-linger "$USER"` if the user manager needs to start at boot or remain active after logout. On Linux without a systemd user manager, run `tmux-revive watch` under your process supervisor, or schedule `tmux-revive save -q` yourself. [systemd user timers](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html) · [loginctl](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html#enable-linger%20%5BUSER%E2%80%A6%5D)
 
 ## Behavior and caveats
 
 - `save` keeps the existing snapshot when tmux is not running or has no panes, so a reboot does not wipe it.
+- Snapshots are written atomically with file permissions `0600`.
 - `restore` skips sessions whose name already exists.
-- `restore` without `-socket` uses the socket recorded in the snapshot.
-- The launchd plist is `~/Library/LaunchAgents/com.kofj.tmux-revive.plist`; `save` errors are logged to `save.log` in the snapshot directory.
+- `restore` uses the snapshot's socket when neither the flag nor the environment provides one.
 - Non-agent processes are re-run from their command line as reported by `ps`, which is split on whitespace — original quoting may be lost.
 - Pane scrollback and shell environment variables are not restored.
 
