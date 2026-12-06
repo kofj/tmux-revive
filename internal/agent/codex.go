@@ -49,24 +49,18 @@ func CodexRollout(home, sessionID string) (string, error) {
 }
 
 func InspectProc(pid int) (ProcInfo, bool) {
-	out, err := exec.Command("lsof", "-a", "-p", fmt.Sprint(pid), "-d", "cwd", "-Fn").Output()
-	if err != nil {
+	cwd := processCwd(pid)
+	if cwd == "" {
 		return ProcInfo{}, false
-	}
-	var info ProcInfo
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(line, "n") {
-			info.Cwd = line[1:]
-		}
 	}
 	cmd := exec.Command("ps", "-o", "lstart=", "-p", fmt.Sprint(pid))
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	out, err = cmd.Output()
+	out, err := cmd.Output()
 	if err != nil {
 		return ProcInfo{}, false
 	}
-	info.Start, err = time.ParseInLocation(time.ANSIC, strings.TrimSpace(string(out)), time.Local)
-	return info, err == nil && info.Cwd != ""
+	start, err := time.ParseInLocation(time.ANSIC, strings.TrimSpace(string(out)), time.Local)
+	return ProcInfo{Cwd: cwd, Start: start}, err == nil
 }
 
 type codexInvocation struct {

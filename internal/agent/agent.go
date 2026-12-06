@@ -87,7 +87,7 @@ func alive(pid int) bool {
 }
 
 func ProcessTable() (map[int]Proc, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,args=").Output()
+	out, err := exec.Command("ps", "-ww", "-axo", "pid=,ppid=,args=").Output()
 	if err != nil {
 		return nil, err
 	}
