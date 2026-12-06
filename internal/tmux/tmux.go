@@ -1,8 +1,10 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -33,6 +35,9 @@ const paneFormat = "#{session_name}\t#{window_index}\t#{window_name}\t#{window_l
 
 const createdFormat = "#{session_id}\t#{window_id}\t#{pane_id}"
 
+// ErrNoServer indicates that no tmux server is listening on the selected socket.
+var ErrNoServer = errors.New("tmux server is not running")
+
 func (c Client) args(args []string) []string {
 	if c.Socket == "" {
 		return args
@@ -44,9 +49,20 @@ func (c Client) exec(args ...string) (string, error) {
 	if c.run != nil {
 		return c.run(args...)
 	}
-	out, err := exec.Command("tmux", append([]string{"-u"}, c.args(args)...)...).CombinedOutput()
+	cmd := exec.Command("tmux", append([]string{"-u"}, c.args(args)...)...)
+	if args[0] == "list-panes" {
+		// Keep socket error messages stable without changing the environment of restored panes.
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("tmux %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		message := strings.TrimSpace(string(out))
+		if args[0] == "list-panes" && (strings.HasPrefix(message, "no server running on ") ||
+			(strings.HasPrefix(message, "error connecting to ") &&
+				(strings.HasSuffix(message, " (No such file or directory)") || strings.HasSuffix(message, " (Connection refused)")))) {
+			return "", fmt.Errorf("%w: %s", ErrNoServer, message)
+		}
+		return "", fmt.Errorf("tmux %s: %w: %s", strings.Join(args, " "), err, message)
 	}
 	return strings.TrimRight(string(out), "\n"), nil
 }
