@@ -76,19 +76,28 @@ func newServiceConfig(socket, file string, interval int) (serviceConfig, error) 
 }
 
 func installService(socket, file string, interval int, out io.Writer) error {
-	if runtime.GOOS != "darwin" {
+	switch runtime.GOOS {
+	case "darwin", "linux":
+	default:
 		return fmt.Errorf("background saves are unsupported on %s", runtime.GOOS)
 	}
 	config, err := newServiceConfig(socket, file, interval)
 	if err != nil {
 		return err
 	}
-	return installLaunchd(config, out)
+	if runtime.GOOS == "darwin" {
+		return installLaunchd(config, out)
+	}
+	return installSystemd(config, out)
 }
 
 func uninstallService(out io.Writer) error {
-	if runtime.GOOS != "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
+		return uninstallLaunchd(out)
+	case "linux":
+		return uninstallSystemd(out)
+	default:
 		return fmt.Errorf("background saves are unsupported on %s", runtime.GOOS)
 	}
-	return uninstallLaunchd(out)
 }
